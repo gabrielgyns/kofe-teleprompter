@@ -26,10 +26,12 @@ final class Model: ObservableObject {
     @Published var editing = false
     @Published var secondsLeft = 0
     private var countdownTimer: Timer?
+    /// A leitura por voz terminou: a próxima tomada volta ao início, a menos que a pessoa role o texto.
+    var readToEnd = false
     private var stopVoice: (() -> Void)?
     private(set) var matcher = ScriptMatcher("")
     private var heardTotal = 0, ignoredWords = 0
-    private var rollStart = Date(), rollStartWord = 0
+    private var rollStart = Date(), rollStartWord = 0, lastHeard = Date()
 
     static var voiceSupported: Bool { if #available(macOS 26, *) { return true } else { return false } }
     weak var scroller: PrompterText.Coordinator?
@@ -58,7 +60,8 @@ final class Model: ObservableObject {
         guard !text.isEmpty else { return }
         editing = false
         message = nil
-        if scroller?.atEnd == true { scroller?.scrollToStart() }
+        if readToEnd || scroller?.atEnd == true { scroller?.scrollToStart() }
+        readToEnd = false
         if followVoice { startVoice() } else { begin() }
     }
 
@@ -67,6 +70,7 @@ final class Model: ObservableObject {
         countdownTimer = nil
         stopVoice?()
         stopVoice = nil
+        if followVoice && phase == .rolling && nearEnd { readToEnd = true }
         if phase != .stopped { phase = .stopped }
     }
 
@@ -99,6 +103,7 @@ final class Model: ObservableObject {
         voice.onWords = { [weak self] words, total in
             guard let self else { return }
             self.heardTotal = total
+            self.lastHeard = Date()
             let new = total - self.ignoredWords
             guard self.phase == .rolling, new > 0 else { return }
             self.matcher.hear(Array(words.suffix(new)))
@@ -112,8 +117,14 @@ final class Model: ObservableObject {
         matcher.seek(toCharacter: scroller?.characterAtReadingLine() ?? 0)
         ignoredWords = heardTotal
         rollStart = Date()
+        lastHeard = Date()
         rollStartWord = matcher.position
     }
+
+    private var nearEnd: Bool { matcher.position > 0 && matcher.words.count - matcher.position <= 2 }
+
+    /// Leu tudo, ou faltam até 2 palavras (talvez não reconhecidas) e a pessoa parou de falar.
+    var voiceFinished: Bool { matcher.finished || (nearEnd && Date().timeIntervalSince(lastHeard) > 2.5) }
 
     /// Ritmo medido durante a leitura; no começo, uma estimativa.
     var voiceSecondsLeft: Double {
@@ -339,13 +350,13 @@ struct PrompterText: NSViewRepresentable {
             // Respeita rolagem manual feita com o trackpad.
             let y = sv.contentView.bounds.origin.y
             let moved = abs(y - pos) > 2
-            if moved { pos = y }
+            if moved { pos = y; model.readToEnd = false }
             let end = endY
             if model.phase == .rolling && model.followVoice {
                 if moved { model.syncVoice() }
                 let target = voiceTarget(end)
                 if abs(target - pos) > 0.3 { scroll(to: pos + (target - pos) * (1 - exp(-4 * dt))) }
-                if model.matcher.finished { model.stop() }
+                if model.voiceFinished { model.stop() }
             } else if model.phase == .rolling {
                 scroll(to: min(end, pos + model.speed * dt))
                 if pos >= end { model.stop() }
@@ -371,6 +382,17 @@ struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ view: DragView, context: Context) {}
 }
 
+extension View {
+    /// Dica ao passar o mouse. Abre em janela própria, que apareceria na gravação: some quando "Ocultar" está ligado.
+    func tip(_ text: String) -> some View { modifier(Tip(text: text)) }
+}
+
+private struct Tip: ViewModifier {
+    @AppStorage("hideFromCapture") private var hidden = true
+    let text: String
+    func body(content: Content) -> some View { content.help(hidden ? "" : text) }
+}
+
 struct Grabber: View {
     @State private var hover = false
 
@@ -388,7 +410,7 @@ struct Grabber: View {
         .background(Capsule().fill(.black.opacity(hover ? 0.8 : 0.5)))
         .overlay(WindowDragArea())
         .onHover { hover = $0 }
-        .help("Arraste para mover a janela")
+        .tip("Arraste para mover a janela")
         .accessibilityLabel("Mover janela")
     }
 }
@@ -469,7 +491,7 @@ struct ContentView: View {
                 Button { model.restart() } label: { Label("Início", systemImage: "backward.end.fill") }
                 Spacer()
                 Button { model.pasteAll() } label: { Label("Colar texto", systemImage: "doc.on.clipboard") }
-                    .help("Substitui todo o texto pelo que está copiado")
+                    .tip("Substitui todo o texto pelo que está copiado")
                 Button { model.toggleEdit() } label: {
                     Label(model.editing ? "Pronto" : "Editar", systemImage: model.editing ? "checkmark" : "pencil")
                 }
@@ -483,16 +505,16 @@ struct ContentView: View {
             HStack(spacing: 14) {
                 Toggle("Seguir voz", isOn: $model.followVoice)
                     .disabled(!Model.voiceSupported)
-                    .help(Model.voiceSupported ? "Rola conforme você lê em voz alta. O áudio não sai do Mac"
+                    .tip(Model.voiceSupported ? "Rola conforme você lê em voz alta. O áudio não sai do Mac"
                                                : "Requer macOS 26 ou mais recente")
                 Toggle("Contagem", isOn: $model.countdown)
-                    .help("Conta 3, 2, 1 antes de rolar. Desmarcado, começa direto")
+                    .tip("Conta 3, 2, 1 antes de rolar. Desmarcado, começa direto")
                 Toggle("Linha", isOn: $model.readingLine)
-                    .help("Destaca a linha que você está lendo")
+                    .tip("Destaca a linha que você está lendo")
                 Toggle("Tempo", isOn: $model.showTime)
-                    .help("Mostra o tempo restante na velocidade atual")
+                    .tip("Mostra o tempo restante na velocidade atual")
                 Toggle("Ocultar na gravação", isOn: $model.hideFromCapture)
-                    .help("A janela não aparece em gravações nem em capturas de tela")
+                    .tip("A janela não aparece em gravações nem em capturas de tela")
                 Spacer(minLength: 0)
             }
             .toggleStyle(.checkbox)

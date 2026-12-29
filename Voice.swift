@@ -89,18 +89,19 @@ final class VoiceListener {
         await analyzer.cancelAndFinishNow()
     }
 
-    /// Idioma do roteiro, com a região do Mac quando for o mesmo idioma.
+    /// Idioma do roteiro. Português usa sempre o modelo do Brasil; na dúvida, também.
     private static func locale(for script: String) async throws -> Locale {
-        let current = Locale.current
-        let language = NLLanguageRecognizer.dominantLanguage(for: script)?.rawValue
-            ?? current.language.languageCode?.identifier ?? "pt"
         let regions = ["pt": "pt-BR", "en": "en-US", "es": "es-ES", "fr": "fr-FR", "de": "de-DE", "it": "it-IT"]
-        let wanted = current.language.languageCode?.identifier == language
-            ? current : Locale(identifier: regions[language] ?? language)
-        for candidate in [wanted, Locale(identifier: regions[language] ?? language)] {
-            if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: candidate) { return locale }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = regions.keys.map { NLLanguage($0) }
+        recognizer.processString(script)
+        let guess = recognizer.languageHypotheses(withMaximum: 1).first
+        let language = guess.map { $0.value >= 0.8 ? $0.key.rawValue : "pt" } ?? "pt"
+        let identifier = regions[language] ?? "pt-BR"
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier)) else {
+            throw VoiceError("O idioma do roteiro não é suportado pelo reconhecimento de voz.")
         }
-        throw VoiceError("O idioma do roteiro não é suportado pelo reconhecimento de voz.")
+        return locale
     }
 
     private func listen(to format: AVAudioFormat) throws {
@@ -154,6 +155,13 @@ final class VoiceListener {
                   let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: frames) {
                 try audio.read(into: buffer, frameCount: frames)
                 if let out = Self.convert(buffer, converter) { input.yield(AnalyzerInput(buffer: out)) }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            // Silêncio no fim, como um microfone que continua aberto.
+            for _ in 0..<100 {
+                guard let quiet = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate / 10)) else { return }
+                quiet.frameLength = quiet.frameCapacity
+                input.yield(AnalyzerInput(buffer: quiet))
                 try await Task.sleep(for: .milliseconds(100))
             }
         }

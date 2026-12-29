@@ -15,6 +15,7 @@ cat > "$APP"/Contents/Info.plist <<'P'
 <key>CFBundleShortVersionString</key><string>1.3</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSMicrophoneUsageDescription</key><string>Para o texto acompanhar a sua leitura. O áudio é processado no seu Mac e não é gravado.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Para o texto acompanhar a sua leitura. O reconhecimento roda no seu Mac.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P

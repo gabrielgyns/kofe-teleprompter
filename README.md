@@ -48,7 +48,7 @@ Com **Seguir voz** ligado, o texto acompanha o que você lê e espera quando voc
 
 - Requer macOS 26 e acesso ao microfone. O reconhecimento roda no próprio Mac, e o áudio não é gravado nem enviado.
 - Na primeira vez em um idioma, o macOS pode precisar baixar o modelo.
-- A cada `./build.sh`, o macOS pode pedir de novo a permissão do microfone, porque o app não tem assinatura de desenvolvedor.
+- A cada `./build.sh`, o macOS pode pedir de novo a permissão do microfone, porque o app não tem assinatura de desenvolvedor. Se ele negar sem perguntar, rode `tccutil reset Microphone local.teleprompter`.
 
 `./test.sh` testa o algoritmo que acompanha a leitura.
 
