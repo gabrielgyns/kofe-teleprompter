@@ -1,0 +1,293 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Estado (salvo automaticamente)
+
+final class Model: ObservableObject {
+    private let d = UserDefaults.standard
+
+    @Published var text: String { didSet { d.set(text, forKey: "text") } }
+    @Published var speed: Double { didSet { d.set(speed, forKey: "speed") } }          // pontos por segundo
+    @Published var fontSize: Double { didSet { d.set(fontSize, forKey: "fontSize") } }
+    @Published var bgOpacity: Double { didSet { d.set(bgOpacity, forKey: "bgOpacity") } }
+    @Published var textOpacity: Double { didSet { d.set(textOpacity, forKey: "textOpacity") } }
+    @Published var playing = false
+    @Published var editing = false
+    weak var scrollView: NSScrollView?
+
+    init() {
+        d.register(defaults: ["text": "", "speed": 40.0, "fontSize": 34.0,
+                              "bgOpacity": 0.7, "textOpacity": 1.0])
+        text = d.string(forKey: "text") ?? ""
+        speed = d.double(forKey: "speed")
+        fontSize = d.double(forKey: "fontSize")
+        bgOpacity = d.double(forKey: "bgOpacity")
+        textOpacity = d.double(forKey: "textOpacity")
+        editing = text.isEmpty
+        playing = !text.isEmpty && d.bool(forKey: "autoplay")
+    }
+
+    func togglePlay() { editing = false; playing.toggle() }
+    func toggleEdit() { playing = false; editing.toggle() }
+    func changeSpeed(_ delta: Double) { speed = min(200, max(5, speed + delta)) }
+
+    func restart() {
+        guard let sv = scrollView else { return }
+        sv.contentView.scroll(to: .zero)
+        sv.reflectScrolledClipView(sv.contentView)
+    }
+
+    func pasteAll() {
+        guard let s = NSPasteboard.general.string(forType: .string) else { return }
+        playing = false
+        editing = false
+        text = s
+        restart()
+    }
+}
+
+// MARK: - Texto
+
+final class PrompterTextView: NSTextView {
+    // Fora do modo de edição, arrastar o texto move a janela.
+    override func mouseDown(with event: NSEvent) {
+        if isEditable { super.mouseDown(with: event) } else { window?.performDrag(with: event) }
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+struct PrompterText: NSViewRepresentable {
+    @ObservedObject var model: Model
+
+    func makeCoordinator() -> Coordinator { Coordinator(model) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let sv = NSScrollView()
+        sv.drawsBackground = false
+        sv.hasVerticalScroller = false
+        sv.automaticallyAdjustsContentInsets = false
+
+        let tv = PrompterTextView(frame: .zero)
+        tv.drawsBackground = false
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.isVerticallyResizable = true
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.textContainerInset = NSSize(width: 24, height: 34)
+        tv.insertionPointColor = .white
+        tv.delegate = context.coordinator
+        sv.documentView = tv
+
+        model.scrollView = sv
+        context.coordinator.start(sv)
+        return sv
+    }
+
+    func updateNSView(_ sv: NSScrollView, context: Context) {
+        guard let tv = sv.documentView as? NSTextView else { return }
+        let c = context.coordinator
+        if tv.string != model.text { tv.string = model.text; c.style = nil }
+
+        let style = [model.fontSize, model.textOpacity]
+        if c.style != style {
+            c.style = style
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = model.fontSize * 0.2
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: model.fontSize, weight: .semibold),
+                .foregroundColor: NSColor.white.withAlphaComponent(model.textOpacity),
+                .paragraphStyle: p,
+            ]
+            tv.defaultParagraphStyle = p
+            tv.typingAttributes = attrs
+            tv.textStorage?.setAttributes(attrs, range: NSRange(location: 0, length: tv.string.utf16.count))
+        }
+
+        if tv.isEditable != model.editing || c.first {
+            c.first = false
+            tv.isEditable = model.editing
+            tv.isSelectable = model.editing
+            let target: NSResponder? = model.editing ? tv : nil
+            DispatchQueue.main.async { tv.window?.makeFirstResponder(target) }
+        }
+    }
+
+    static func dismantleNSView(_ sv: NSScrollView, coordinator: Coordinator) { coordinator.timer?.invalidate() }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        let model: Model
+        var style: [Double]?
+        var first = true
+        var timer: Timer?
+        private var pos: CGFloat = 0
+        private var last = CACurrentMediaTime()
+
+        init(_ m: Model) { model = m }
+
+        func textDidChange(_ n: Notification) {
+            if let tv = n.object as? NSTextView { model.text = tv.string }
+        }
+
+        func start(_ sv: NSScrollView) {
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak sv] _ in
+                guard let self, let sv else { return }
+                let now = CACurrentMediaTime()
+                let dt = min(now - self.last, 0.1)
+                self.last = now
+                let clip = sv.contentView
+
+                // Espaço no fim para a última linha subir até o meio da janela.
+                let bottom = (clip.bounds.height / 2).rounded()
+                if sv.contentInsets.bottom != bottom {
+                    sv.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
+                }
+
+                guard self.model.playing, let doc = sv.documentView else { return }
+                // Respeita rolagem manual feita com o trackpad.
+                if abs(clip.bounds.origin.y - self.pos) > 2 { self.pos = clip.bounds.origin.y }
+                let end = max(0, doc.frame.height + bottom - clip.bounds.height)
+                self.pos = min(end, self.pos + self.model.speed * dt)
+                let scale = sv.window?.backingScaleFactor ?? 2  // alinha aos pixels: texto nítido
+                clip.scroll(to: NSPoint(x: 0, y: (self.pos * scale).rounded() / scale))
+                sv.reflectScrolledClipView(clip)
+                if self.pos >= end { self.model.playing = false }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+    }
+}
+
+// MARK: - Interface
+
+struct ContentView: View {
+    @ObservedObject var model: Model
+    @State private var hover = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PrompterText(model: model)
+                .overlay {
+                    if model.text.isEmpty {
+                        Text("Digite ou cole seu texto (⌘V)")
+                            .font(.title2).foregroundStyle(.white.opacity(0.5))
+                            .allowsHitTesting(false)
+                    }
+                }
+            controls.opacity(hover || model.editing ? 1 : 0)
+        }
+        .background(Color.black.opacity(model.bgOpacity))
+        .ignoresSafeArea()
+        .onHover { hover = $0 }
+        .animation(.easeInOut(duration: 0.2), value: hover)
+        .preferredColorScheme(.dark)
+    }
+
+    var controls: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button { model.togglePlay() } label: {
+                    Label(model.playing ? "Pausar" : "Rolar", systemImage: model.playing ? "pause.fill" : "play.fill")
+                }
+                Button { model.restart() } label: { Label("Início", systemImage: "backward.end.fill") }
+                Spacer()
+                Button { model.pasteAll() } label: { Label("Colar texto", systemImage: "doc.on.clipboard") }
+                    .help("Substitui todo o texto pelo que está copiado")
+                Button { model.toggleEdit() } label: {
+                    Label(model.editing ? "Pronto" : "Editar", systemImage: model.editing ? "checkmark" : "pencil")
+                }
+            }
+            HStack(spacing: 14) {
+                slider("Velocidade", $model.speed, 5...200)
+                slider("Tamanho", $model.fontSize, 14...90)
+                slider("Fundo", $model.bgOpacity, 0.05...1)
+                slider("Texto", $model.textOpacity, 0.2...1)
+            }
+        }
+        .controlSize(.small)
+        .padding(10)
+        .background(Color.black.opacity(0.75))
+    }
+
+    func slider(_ name: String, _ v: Binding<Double>, _ r: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(name).font(.caption).foregroundStyle(.white.opacity(0.8))
+            Slider(value: v, in: r).accessibilityLabel(name)
+        }
+    }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = Model()
+    var window: NSWindow!
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        buildMenu()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 380),
+                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "Teleprompter"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ContentView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.minSize = NSSize(width: 460, height: 200)
+        window.center()
+        window.setFrameAutosaveName("prompter")
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] e in
+            if e.modifierFlags.contains(.command) { return e }
+            if e.keyCode == 53, model.editing { model.toggleEdit(); return nil } // Esc
+            if model.editing { return e }
+            switch e.keyCode {
+            case 49: if !e.isARepeat { model.togglePlay() }  // espaço
+            case 126: model.changeSpeed(5)                    // ↑
+            case 125: model.changeSpeed(-5)                   // ↓
+            case 15: model.restart()                          // R
+            case 14: model.toggleEdit()                       // E
+            default: return e
+            }
+            return nil
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+
+    func buildMenu() {
+        let main = NSMenu()
+        func add(_ title: String, _ items: [(String, Selector, String)]) {
+            let menu = NSMenu(title: title)
+            for (t, s, k) in items { menu.addItem(withTitle: t, action: s, keyEquivalent: k) }
+            let item = NSMenuItem()
+            item.submenu = menu
+            main.addItem(item)
+        }
+        add("Teleprompter", [("Encerrar Teleprompter", #selector(NSApplication.terminate(_:)), "q")])
+        add("Editar", [("Desfazer", Selector(("undo:")), "z"), ("Refazer", Selector(("redo:")), "Z"),
+                       ("Recortar", #selector(NSText.cut(_:)), "x"), ("Copiar", #selector(NSText.copy(_:)), "c"),
+                       ("Colar", #selector(NSText.paste(_:)), "v"), ("Selecionar Tudo", #selector(NSText.selectAll(_:)), "a")])
+        NSApp.mainMenu = main
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
