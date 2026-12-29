@@ -1,14 +1,18 @@
 <div align="center">
 
-# Teleprompter
+<img src="docs/icon.png" width="128" alt="Ícone do KofeTeleprompter">
+
+# KofeTeleprompter
 
 **O teleprompter para macOS que segue a sua voz e não aparece na gravação.**
 
-[![Versão](https://img.shields.io/github/v/release/gabrielgyns/teleprompter?label=vers%C3%A3o)](https://github.com/gabrielgyns/teleprompter/releases/latest)
+Um app da [Kofe Tech](https://kofetech.com)
+
+[![Versão](https://img.shields.io/github/v/release/gabrielgyns/kofe-teleprompter?label=vers%C3%A3o)](https://github.com/gabrielgyns/kofe-teleprompter/releases/latest)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black)
 ![Apple Silicon e Intel](https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-universal-blue)
 
-### [⬇️ Baixar para Mac](https://github.com/gabrielgyns/teleprompter/releases/latest)
+### [⬇️ Baixar para Mac](https://github.com/gabrielgyns/kofe-teleprompter/releases/latest)
 
 <img src="docs/voz.gif" width="640" alt="O texto rola acompanhando a leitura em voz alta">
 
@@ -32,10 +36,12 @@
 
 ## Instalar
 
-1. Baixe o `.dmg` da [última versão](https://github.com/gabrielgyns/teleprompter/releases/latest). O mesmo arquivo serve para Apple Silicon e Intel.
-2. Abra o `.dmg` e arraste o **Teleprompter** para **Applications**.
+1. Baixe o `.dmg` da [última versão](https://github.com/gabrielgyns/kofe-teleprompter/releases/latest). O mesmo arquivo serve para Apple Silicon e Intel.
+2. Abra o `.dmg` e arraste o **KofeTeleprompter** para **Applications**.
 3. Abra o app. O macOS vai bloquear a primeira abertura, porque o app não é notarizado pela Apple.
-4. Vá em **Ajustes do Sistema › Privacidade e Segurança**, role até o aviso sobre o Teleprompter e clique em **Abrir Mesmo Assim**. Só é preciso fazer isso uma vez por versão.
+4. Vá em **Ajustes do Sistema › Privacidade e Segurança**, role até o aviso sobre o KofeTeleprompter e clique em **Abrir Mesmo Assim**. Só é preciso fazer isso uma vez por versão.
+
+Vindo da 1.3.1 ou anterior? Seu roteiro e seus ajustes são trazidos automaticamente. Depois, apague o antigo `Teleprompter.app`.
 
 **Requisitos:** macOS 13 ou mais recente. **Seguir voz** requer macOS 26.
 
@@ -62,17 +68,17 @@ Testado no macOS 26.6 com a gravação nativa. A Apple já mudou esse comportame
 
 ## Problemas comuns
 
-- **O microfone é negado sem perguntar:** rode `tccutil reset Microphone local.teleprompter` no Terminal e abra o app de novo.
+- **O microfone é negado sem perguntar:** rode `tccutil reset Microphone com.kofetech.teleprompter` no Terminal e abra o app de novo.
 - **Um atalho global não responde:** outro app pode estar usando a mesma combinação.
 
-Achou um bug ou tem uma ideia? [Abra uma issue](https://github.com/gabrielgyns/teleprompter/issues).
+Achou um bug ou tem uma ideia? [Abra uma issue](https://github.com/gabrielgyns/kofe-teleprompter/issues).
 
 ## Desenvolver
 
 Swift puro, sem dependências nem projeto do Xcode. Requer as Command Line Tools com o SDK do macOS 26 (`xcode-select --install`).
 
 ```sh
-./build.sh && open Teleprompter.app   # compila para o seu Mac
+./build.sh && open KofeTeleprompter.app   # compila para o seu Mac
 ./test.sh                             # testa o algoritmo que segue a leitura
 ./release.sh                          # gera o .dmg universal em dist/
 ```

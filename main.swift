@@ -37,6 +37,10 @@ final class Model: ObservableObject {
     weak var scroller: PrompterText.Coordinator?
 
     init() {
+        // Até a 1.3.1 o app tinha outro identificador: traz o roteiro e os ajustes de lá.
+        if d.object(forKey: "text") == nil, let old = d.persistentDomain(forName: "local.teleprompter") {
+            for (key, value) in old where d.object(forKey: key) == nil { d.set(value, forKey: key) }
+        }
         d.register(defaults: ["text": "", "speed": 40.0, "fontSize": 34.0,
                               "bgOpacity": 0.7, "textOpacity": 1.0,
                               "countdown": true, "readingLine": true, "showTime": true, "hideFromCapture": true,
@@ -579,7 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 380),
                           styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Teleprompter"
+        window.title = "KofeTeleprompter"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
@@ -636,7 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.submenu = menu
             main.addItem(item)
         }
-        add("Teleprompter", [("Encerrar Teleprompter", #selector(NSApplication.terminate(_:)), "q")])
+        add("KofeTeleprompter", [("Encerrar KofeTeleprompter", #selector(NSApplication.terminate(_:)), "q")])
         add("Editar", [("Desfazer", Selector(("undo:")), "z"), ("Refazer", Selector(("redo:")), "Z"),
                        ("Recortar", #selector(NSText.cut(_:)), "x"), ("Copiar", #selector(NSText.copy(_:)), "c"),
                        ("Colar", #selector(NSText.paste(_:)), "v"), ("Selecionar Tudo", #selector(NSText.selectAll(_:)), "a")])
