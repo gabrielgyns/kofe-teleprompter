@@ -161,6 +161,41 @@ struct PrompterText: NSViewRepresentable {
     }
 }
 
+// MARK: - Grabber
+
+/// Área que move a janela ao ser arrastada, inclusive no modo de edição.
+struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    }
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ view: DragView, context: Context) {}
+}
+
+struct Grabber: View {
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<6, id: \.self) { _ in
+                VStack(spacing: 5) {
+                    Circle().frame(width: 3.5, height: 3.5)
+                    Circle().frame(width: 3.5, height: 3.5)
+                }
+            }
+        }
+        .foregroundStyle(.white.opacity(hover ? 1 : 0.6))
+        .frame(width: 84, height: 22)
+        .background(Capsule().fill(.black.opacity(hover ? 0.8 : 0.5)))
+        .overlay(WindowDragArea())
+        .onHover { hover = $0 }
+        .help("Arraste para mover a janela")
+        .accessibilityLabel("Mover janela")
+    }
+}
+
 // MARK: - Interface
 
 struct ContentView: View {
@@ -179,6 +214,7 @@ struct ContentView: View {
                 }
             controls.opacity(hover || model.editing ? 1 : 0)
         }
+        .overlay(alignment: .top) { Grabber().padding(.top, 5) }
         .background(Color.black.opacity(model.bgOpacity))
         .ignoresSafeArea()
         .onHover { hover = $0 }

@@ -2,7 +2,7 @@
 
 Teleprompter simples para macOS, em um único arquivo Swift, sem dependências.
 
-- Janela sempre por cima, arrastável e redimensionável
+- Janela sempre por cima, redimensionável e arrastável pelo grabber `::::` no topo (ou pelo texto, fora da edição)
 - Rolagem automática com velocidade ajustável, ou texto fixo
 - Tamanho da letra e opacidade do fundo e do texto ajustáveis
 - Texto e ajustes salvos automaticamente
