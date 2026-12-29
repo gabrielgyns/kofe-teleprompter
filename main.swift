@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - Estado (salvo automaticamente)
 
-enum Phase: Equatable { case stopped, counting(Int), rolling }
+enum Phase: Equatable { case stopped, preparing, counting(Int), rolling }
 
 final class Model: ObservableObject {
     private let d = UserDefaults.standard
@@ -19,16 +19,26 @@ final class Model: ObservableObject {
     @Published var readingLine: Bool { didSet { d.set(readingLine, forKey: "readingLine") } }
     @Published var showTime: Bool { didSet { d.set(showTime, forKey: "showTime") } }
     @Published var hideFromCapture: Bool { didSet { d.set(hideFromCapture, forKey: "hideFromCapture") } }
+    /// Rola acompanhando a voz em vez da velocidade fixa.
+    @Published var followVoice: Bool { didSet { d.set(followVoice, forKey: "followVoice"); stop(); message = nil } }
+    @Published var message: String?
     @Published private(set) var phase = Phase.stopped
     @Published var editing = false
     @Published var secondsLeft = 0
     private var countdownTimer: Timer?
+    private var stopVoice: (() -> Void)?
+    private(set) var matcher = ScriptMatcher("")
+    private var heardTotal = 0, ignoredWords = 0
+    private var rollStart = Date(), rollStartWord = 0
+
+    static var voiceSupported: Bool { if #available(macOS 26, *) { return true } else { return false } }
     weak var scroller: PrompterText.Coordinator?
 
     init() {
         d.register(defaults: ["text": "", "speed": 40.0, "fontSize": 34.0,
                               "bgOpacity": 0.7, "textOpacity": 1.0,
-                              "countdown": true, "readingLine": true, "showTime": true, "hideFromCapture": true])
+                              "countdown": true, "readingLine": true, "showTime": true, "hideFromCapture": true,
+                              "followVoice": false])
         text = d.string(forKey: "text") ?? ""
         speed = d.double(forKey: "speed")
         fontSize = d.double(forKey: "fontSize")
@@ -37,9 +47,9 @@ final class Model: ObservableObject {
         countdown = d.bool(forKey: "countdown")
         readingLine = d.bool(forKey: "readingLine")
         showTime = d.bool(forKey: "showTime")
+        followVoice = Self.voiceSupported && d.bool(forKey: "followVoice")
         hideFromCapture = d.bool(forKey: "hideFromCapture")
         editing = text.isEmpty
-        if !text.isEmpty && d.bool(forKey: "autoplay") { phase = .rolling }
     }
 
     /// Botão, espaço e atalho global passam por aqui. Acionar durante a contagem cancela.
@@ -47,22 +57,69 @@ final class Model: ObservableObject {
         guard phase == .stopped else { return stop() }
         guard !text.isEmpty else { return }
         editing = false
+        message = nil
         if scroller?.atEnd == true { scroller?.scrollToStart() }
-        if countdown { count(3) } else { phase = .rolling }
+        if followVoice { startVoice() } else { begin() }
     }
 
     func stop() {
         countdownTimer?.invalidate()
         countdownTimer = nil
+        stopVoice?()
+        stopVoice = nil
         if phase != .stopped { phase = .stopped }
     }
 
+    private func begin() { if countdown { count(3) } else { roll() } }
+
+    private func roll() {
+        if followVoice { syncVoice() }
+        phase = .rolling
+    }
+
     private func count(_ n: Int) {
-        guard n > 0 else { countdownTimer = nil; phase = .rolling; return }
+        guard n > 0 else { countdownTimer = nil; return roll() }
         phase = .counting(n)
         let t = Timer(timeInterval: 1, repeats: false) { [weak self] _ in self?.count(n - 1) }
         RunLoop.main.add(t, forMode: .common)
         countdownTimer = t
+    }
+
+    // MARK: Voz
+
+    private func startVoice() {
+        guard #available(macOS 26, *) else { return }
+        phase = .preparing
+        matcher = ScriptMatcher(text)
+        heardTotal = 0
+        let voice = VoiceListener()
+        voice.onStatus = { [weak self] in self?.message = $0 }
+        voice.onReady = { [weak self] in self?.message = nil; self?.begin() }
+        voice.onError = { [weak self] in self?.stop(); self?.message = $0 }
+        voice.onWords = { [weak self] words, total in
+            guard let self else { return }
+            self.heardTotal = total
+            let new = total - self.ignoredWords
+            guard self.phase == .rolling, new > 0 else { return }
+            self.matcher.hear(Array(words.suffix(new)))
+        }
+        stopVoice = { voice.stop() }
+        voice.start(script: text, file: d.string(forKey: "voiceFile"))
+    }
+
+    /// Alinha a posição da leitura com o que está na tela e esquece o que foi dito antes.
+    func syncVoice() {
+        matcher.seek(toCharacter: scroller?.characterAtReadingLine() ?? 0)
+        ignoredWords = heardTotal
+        rollStart = Date()
+        rollStartWord = matcher.position
+    }
+
+    /// Ritmo medido durante a leitura; no começo, uma estimativa.
+    var voiceSecondsLeft: Double {
+        let read = Double(matcher.position - rollStartWord), elapsed = Date().timeIntervalSince(rollStart)
+        let pace = read >= 10 && phase == .rolling ? min(5, max(1, read / elapsed)) : 2.5
+        return Double(matcher.words.count - matcher.position) / pace
     }
 
     func toggleEdit() { stop(); editing.toggle() }
@@ -71,6 +128,7 @@ final class Model: ObservableObject {
     func restart() {
         if case .counting = phase { stop() }
         scroller?.scrollToStart()
+        if followVoice && phase == .rolling { syncVoice() }
     }
 
     func pasteAll() {
@@ -235,6 +293,31 @@ struct PrompterText: NSViewRepresentable {
             CATransaction.commit()
         }
 
+        // MARK: Voz
+
+        /// Primeiro caractere da linha que está na linha de leitura.
+        func characterAtReadingLine() -> Int {
+            guard let sv, let tv = sv.documentView as? NSTextView,
+                  let lm = tv.layoutManager, let tc = tv.textContainer, lm.numberOfGlyphs > 0 else { return 0 }
+            let y = sv.contentView.bounds.origin.y
+            if y <= startY + 1 { return 0 }
+            let glyph = lm.glyphIndex(for: NSPoint(x: 0, y: y + readingY - PrompterText.inset), in: tc)
+            var line = NSRange()
+            lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &line)
+            return lm.characterIndexForGlyph(at: line.location)
+        }
+
+        /// Rolagem que deixa a palavra atual na linha de leitura.
+        private func voiceTarget(_ end: CGFloat) -> CGFloat {
+            let m = model.matcher
+            guard let tv = sv?.documentView as? NSTextView, let lm = tv.layoutManager, !m.words.isEmpty else { return pos }
+            // Uma palavra à frente, para compensar o atraso do reconhecimento.
+            let char = m.words[min(m.position + 1, m.words.count - 1)].range.location
+            guard char < tv.string.utf16.count else { return pos }
+            let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil)
+            return min(end, max(startY, line.minY + lineHeight / 2 + PrompterText.inset - readingY))
+        }
+
         // MARK: Rolagem
 
         func start(_ sv: NSScrollView) {
@@ -255,13 +338,21 @@ struct PrompterText: NSViewRepresentable {
 
             // Respeita rolagem manual feita com o trackpad.
             let y = sv.contentView.bounds.origin.y
-            if abs(y - pos) > 2 { pos = y }
+            let moved = abs(y - pos) > 2
+            if moved { pos = y }
             let end = endY
-            if model.phase == .rolling {
+            if model.phase == .rolling && model.followVoice {
+                if moved { model.syncVoice() }
+                let target = voiceTarget(end)
+                if abs(target - pos) > 0.3 { scroll(to: pos + (target - pos) * (1 - exp(-4 * dt))) }
+                if model.matcher.finished { model.stop() }
+            } else if model.phase == .rolling {
                 scroll(to: min(end, pos + model.speed * dt))
                 if pos >= end { model.stop() }
             }
-            let left = Int((max(0, end - pos) / model.speed).rounded(.up))
+            let seconds = model.followVoice && model.phase == .rolling
+                ? model.voiceSecondsLeft : max(0, end - pos) / model.speed
+            let left = Int(seconds.rounded(.up))
             if left != model.secondsLeft { model.secondsLeft = left }
         }
     }
@@ -327,6 +418,17 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
+        .overlay {
+            if let message = model.message ?? (model.phase == .preparing ? "Preparando o microfone…" : nil) {
+                Text(message)
+                    .font(.callout.weight(.medium)).foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.85)))
+                    .padding(.horizontal, 24)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .bottom) {
             if hover || model.editing { controls }
         }
@@ -353,7 +455,7 @@ struct ContentView: View {
     var playLabel: String {
         switch model.phase {
         case .stopped: return "Rolar"
-        case .counting: return "Cancelar"
+        case .preparing, .counting: return "Cancelar"
         case .rolling: return "Pausar"
         }
     }
@@ -373,15 +475,19 @@ struct ContentView: View {
                 }
             }
             HStack(spacing: 14) {
-                slider("Velocidade", $model.speed, 5...200)
+                slider("Velocidade", $model.speed, 5...200).disabled(model.followVoice)
                 slider("Tamanho", $model.fontSize, 14...90)
                 slider("Fundo", $model.bgOpacity, 0.05...1)
                 slider("Texto", $model.textOpacity, 0.2...1)
             }
             HStack(spacing: 14) {
+                Toggle("Seguir voz", isOn: $model.followVoice)
+                    .disabled(!Model.voiceSupported)
+                    .help(Model.voiceSupported ? "Rola conforme você lê em voz alta. O áudio não sai do Mac"
+                                               : "Requer macOS 26 ou mais recente")
                 Toggle("Contagem", isOn: $model.countdown)
                     .help("Conta 3, 2, 1 antes de rolar. Desmarcado, começa direto")
-                Toggle("Linha de leitura", isOn: $model.readingLine)
+                Toggle("Linha", isOn: $model.readingLine)
                     .help("Destaca a linha que você está lendo")
                 Toggle("Tempo", isOn: $model.showTime)
                     .help("Mostra o tempo restante na velocidade atual")
@@ -472,6 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setFrameAutosaveName("prompter")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if UserDefaults.standard.bool(forKey: "autoplay") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [model] in model.togglePlay() } }
 
         hotKeys.add(kVK_ANSI_P) { [model] in model.togglePlay() }
         hotKeys.add(kVK_UpArrow) { [model] in model.changeSpeed(5) }
@@ -493,6 +600,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return nil
         }
     }
+
+    func applicationWillTerminate(_ n: Notification) { model.stop() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 
