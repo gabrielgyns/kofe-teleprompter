@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 // MARK: - Estado (salvo automaticamente)
@@ -219,11 +220,44 @@ struct ContentView: View {
     }
 }
 
+// MARK: - Atalhos globais
+
+/// Funcionam com outro app em foco e não exigem permissão de Acessibilidade.
+final class GlobalHotKeys {
+    private var actions: [() -> Void] = []
+    private var refs: [EventHotKeyRef?] = []
+
+    init() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                           nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard status == noErr else { return status }
+            Unmanaged<GlobalHotKeys>.fromOpaque(context).takeUnretainedValue().actions[Int(id.id)]()
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
+    }
+
+    /// Registra ⌃⌥⌘ + tecla.
+    func add(_ key: Int, _ action: @escaping () -> Void) {
+        let id = EventHotKeyID(signature: 0x54504D54, id: UInt32(actions.count)) // "TPMT"
+        actions.append(action)
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | cmdKey), id,
+                                         GetApplicationEventTarget(), 0, &ref)
+        if status != noErr { NSLog("Atalho global não registrado (tecla %d, erro %d)", key, status) }
+        refs.append(ref)
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = Model()
     var window: NSWindow!
+    let hotKeys = GlobalHotKeys()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
@@ -250,6 +284,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setFrameAutosaveName("prompter")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+
+        hotKeys.add(kVK_ANSI_P) { [model] in model.togglePlay() }
+        hotKeys.add(kVK_UpArrow) { [model] in model.changeSpeed(5) }
+        hotKeys.add(kVK_DownArrow) { [model] in model.changeSpeed(-5) }
+        hotKeys.add(kVK_ANSI_R) { [model] in model.restart() }
 
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] e in
             if e.modifierFlags.contains(.command) { return e }
