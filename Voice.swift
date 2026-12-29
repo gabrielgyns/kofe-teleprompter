@@ -46,6 +46,9 @@ final class VoiceListener {
     }
 
     private func run(script: String, file: String?) async throws {
+        guard SpeechTranscriber.isAvailable else {
+            throw VoiceError("O reconhecimento de voz não está disponível neste Mac. A rolagem por velocidade continua funcionando.")
+        }
         if file == nil {
             guard await AVCaptureDevice.requestAccess(for: .audio) else {
                 throw VoiceError("Sem acesso ao microfone. Libere em Ajustes do Sistema › Privacidade e Segurança › Microfone.")
