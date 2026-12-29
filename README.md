@@ -27,6 +27,16 @@ Com a janela em foco e fora do modo de edição:
 | R | Voltar ao início |
 | E | Editar (Esc sai) |
 
+### Globais
+
+Funcionam mesmo com outro app em foco, sem exigir permissões:
+
+| Tecla | Ação |
+|---|---|
+| ⌃⌥⌘P | Rolar / pausar |
+| ⌃⌥⌘↑ / ⌃⌥⌘↓ | Mais rápido / mais devagar |
+| ⌃⌥⌘R | Voltar ao início |
+
 ## Limitação conhecida
 
 O teleprompter aparece em gravações da tela inteira. Grave só a janela do outro app ou use outro monitor.
